@@ -31,5 +31,6 @@ use the editor.
 
 ## Application structure
 - Keep prototype business state in the shared BusinessProvider across content routes; this preserves confirmed sales during navigation without implying production persistence.
+- Define business context and its consumer hook separately from the component-only provider module; this prevents Fast Refresh from replacing context identity independently of its consumers.
 - Keep screen views in components/bolobiz and leaf routes limited to page wiring and unique metadata; this keeps the mobile shell and business interactions consistent.
 - Browser speech recognition is progressive enhancement with selectable demo commands and typed input; the prototype remains usable when microphone support or permission is absent.

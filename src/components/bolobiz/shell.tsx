@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BrandMark } from "./brand";
-import { useBusiness } from "./business-provider";
+import { useBusiness } from "./business-context";
 import { useState, type ReactNode } from "react";
 const nav = [
   { path: "/" as const, label: "Home", icon: Home },

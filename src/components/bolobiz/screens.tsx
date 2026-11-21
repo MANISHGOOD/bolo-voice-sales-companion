@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Shell, PageHeading, VoiceShortcut } from "./shell";
-import { useBusiness } from "./business-provider";
+import { useBusiness } from "./business-context";
 import { TransactionRow } from "./dashboard";
 import { money } from "@/lib/business";
 import { speak } from "./voice";

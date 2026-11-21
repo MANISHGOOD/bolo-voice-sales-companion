@@ -16,7 +16,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useBusiness } from "./business-provider";
+import { useBusiness } from "./business-context";
 import { FoodArt } from "./brand";
 import { money, type Transaction } from "@/lib/business";
 import { Shell } from "./shell";

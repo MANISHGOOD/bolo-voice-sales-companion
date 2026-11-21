@@ -1,19 +1,6 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { initialTransactions, salesAfterConfirmation, type Transaction } from "@/lib/business";
-type BusinessState = {
-  sales: number;
-  orders: number;
-  pending: number;
-  transactions: Transaction[];
-  language: string;
-  setLanguage: (language: string) => void;
-  confirmSale: (item: string, quantity: number, total: number) => void;
-  recordPayment: (customer: string, amount: number) => void;
-  credits: { name: string; amount: number; initials: string }[];
-  restocked: boolean;
-  restock: () => void;
-};
-const BusinessContext = createContext<BusinessState | null>(null);
+import { BusinessContext } from "./business-context";
 export function BusinessProvider({ children }: { children: ReactNode }) {
   const [sales, setSales] = useState(2450);
   const [orders, setOrders] = useState(18);
@@ -83,9 +70,4 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
       {children}
     </BusinessContext.Provider>
   );
-}
-export function useBusiness() {
-  const context = useContext(BusinessContext);
-  if (!context) throw new Error("BusinessProvider is required");
-  return context;
 }

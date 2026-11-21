@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Shell } from "./shell";
-import { useBusiness } from "./business-provider";
+import { useBusiness } from "./business-context";
 import { money, sampleSale } from "@/lib/business";
 type SpeechResult = {
   results: { length: number; [key: number]: { [key: number]: { transcript: string } } };
