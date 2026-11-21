@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Application structure
+- Keep prototype business state in the shared BusinessProvider across content routes; this preserves confirmed sales during navigation without implying production persistence.
+- Keep screen views in components/bolobiz and leaf routes limited to page wiring and unique metadata; this keeps the mobile shell and business interactions consistent.
+- Browser speech recognition is progressive enhancement with selectable demo commands and typed input; the prototype remains usable when microphone support or permission is absent.
