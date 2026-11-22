@@ -31,8 +31,11 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
     ]);
   }
   function recordPayment(customer: string, amount: number) {
-    const credit = credits.find((c) => c.name === customer);
-    if (!credit || amount <= 0 || amount > credit.amount) return;
+    const credit = credits.find(
+      (c) => c.name === customer || c.name.toLowerCase().startsWith(customer.toLowerCase() + " "),
+    );
+    if (!credit || amount <= 0 || amount > credit.amount) return false;
+    customer = credit.name;
     setPending((v) => v - amount);
     setCredits((v) =>
       v.map((c) => (c.name === customer ? { ...c, amount: c.amount - amount } : c)),
@@ -50,6 +53,19 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
       },
       ...v,
     ]);
+    return true;
+  }
+  function addCredit(customer: string, amount: number) {
+    if (amount <= 0) return;
+    setPending((v) => v + amount);
+    setCredits((v) => {
+      const found = v.find(
+        (c) => c.name === customer || c.name.toLowerCase().startsWith(customer.toLowerCase() + " "),
+      );
+      if (found) return v.map((c) => (c === found ? { ...c, amount: c.amount + amount } : c));
+      const initials = customer.split(" ").map((w) => w[0] ?? "").join("").slice(0, 2).toUpperCase();
+      return [...v, { name: customer, amount, initials }];
+    });
   }
   return (
     <BusinessContext.Provider
@@ -62,6 +78,7 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
         setLanguage,
         confirmSale,
         recordPayment,
+        addCredit,
         credits,
         restocked,
         restock: () => setRestocked(true),

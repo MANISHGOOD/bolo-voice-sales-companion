@@ -9,7 +9,8 @@ export type BusinessState = {
   language: string;
   setLanguage: (language: string) => void;
   confirmSale: (item: string, quantity: number, total: number) => void;
-  recordPayment: (customer: string, amount: number) => void;
+  recordPayment: (customer: string, amount: number) => boolean;
+  addCredit: (customer: string, amount: number) => void;
   credits: { name: string; amount: number; initials: string }[];
   restocked: boolean;
   restock: () => void;

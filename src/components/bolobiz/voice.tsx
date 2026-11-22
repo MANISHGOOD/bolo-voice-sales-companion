@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -10,104 +10,210 @@ import {
   X,
   Pencil,
   LoaderCircle,
+  Square,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Shell } from "./shell";
 import { useBusiness } from "./business-context";
-import { money, sampleSale } from "@/lib/business";
+import { money, parseCommand, sampleSale, type ParsedCommand } from "@/lib/business";
 type SpeechResult = {
-  results: { length: number; [key: number]: { [key: number]: { transcript: string } } };
+  resultIndex: number;
+  results: {
+    length: number;
+    [key: number]: { isFinal: boolean; [key: number]: { transcript: string } };
+  };
 };
 type Recognition = {
   lang: string;
+  continuous: boolean;
   interimResults: boolean;
+  maxAlternatives: number;
+  onstart: (() => void) | null;
   onresult: ((event: SpeechResult) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort: () => void;
 };
-export function speak(text: string) {
+type VoiceState = "idle" | "listening" | "processing" | "success" | "error";
+const speechLang: Record<string, string> = { Hindi: "hi-IN", Telugu: "te-IN", English: "en-IN" };
+const errorMessages: Record<string, string> = {
+  "not-allowed": "Microphone permission was blocked. Allow microphone access in your browser settings, then try again.",
+  "service-not-allowed": "Speech recognition isn’t allowed in this browser. Try Chrome or Edge, or type below.",
+  "no-speech": "I didn’t hear anything. Tap the microphone and speak a little closer.",
+  "audio-capture": "No microphone was found. Connect one, or type your command below.",
+  network: "Speech recognition needs an internet connection. Check your network and try again.",
+  aborted: "Listening was stopped. Tap the microphone to try again.",
+  "language-not-supported": "This language isn’t supported by your browser’s speech service. Try English or type below.",
+  timeout: "Listening timed out. Tap the microphone and try again.",
+};
+export function speak(text: string, lang = "en-IN") {
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = lang;
+    window.speechSynthesis.speak(u);
   }
 }
+function getRecognition() {
+  const w = window as unknown as {
+    SpeechRecognition?: new () => Recognition;
+    webkitSpeechRecognition?: new () => Recognition;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition;
+}
 export function Voice() {
-  const { language, setLanguage } = useBusiness();
-  const navigate = useNavigate();
-  const [state, setState] = useState<"ready" | "listening" | "processing" | "response">("ready");
+  const { language, setLanguage, confirmSale, recordPayment, addCredit } = useBusiness();
+  const [state, setState] = useState<VoiceState>("idle");
   const [transcript, setTranscript] = useState("");
+  const [interim, setInterim] = useState("");
   const [response, setResponse] = useState("");
   const [input, setInput] = useState("");
-  const [notice, setNotice] = useState("");
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [error, setError] = useState("");
+  const [draft, setDraft] = useState<ParsedCommand | null>(null);
   const recognition = useRef<Recognition | null>(null);
+  const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const finalText = useRef("");
+  const failed = useRef(false);
   useEffect(
     () => () => {
-      if (timer.current) clearTimeout(timer.current);
-      recognition.current?.stop();
+      if (timeout.current) clearTimeout(timeout.current);
+      recognition.current?.abort();
     },
     [],
   );
-  function process(command: string) {
-    recognition.current?.stop();
-    setTranscript(command);
-    setState("processing");
-    timer.current = setTimeout(() => {
-      if (/profit|performance|kitna/i.test(command)) {
-        setResponse(
-          "Your estimated profit today is ₹1,070. Biryani is your best seller — keep it on the menu!",
-        );
-        setState("response");
-        speak("Your estimated profit today is 1070 rupees. Biryani is your best seller.");
-      } else if (/paid|payment/i.test(command)) {
-        navigate({ to: "/payments" });
-      } else {
-        navigate({ to: "/confirm" });
-      }
-    }, 1400);
+  function clearTimer() {
+    if (timeout.current) clearTimeout(timeout.current);
+    timeout.current = null;
   }
-  function startListening() {
-    setState("listening");
+  function fail(code: string) {
+    failed.current = true;
+    clearTimer();
+    setError(errorMessages[code] ?? "Something went wrong while listening. Please try again or type below.");
+    setState("error");
+  }
+  function process(command: string) {
+    const text = command.trim();
+    if (!text) return;
+    setTranscript(text);
+    setInput(text);
+    setError("");
+    setResponse("");
+    setState("processing");
+    const parsed = parseCommand(text);
+    if (parsed.kind === "profit") {
+      setDraft(null);
+      setResponse("Your estimated profit today is ₹1,070. Biryani is your best seller — keep it on the menu!");
+      setState("success");
+      speak("Your estimated profit today is 1070 rupees. Biryani is your best seller.");
+    } else if (parsed.kind === "unknown") {
+      setDraft(null);
+      setError("I heard you, but couldn’t find a sale, payment, or credit with an amount. Try: “Aaj 5 biryani orders mile, total 750 rupees.”");
+      setState("error");
+    } else {
+      setDraft(parsed);
+      setState("idle");
+    }
+  }
+  function saveDraft() {
+    if (!draft) return;
+    let message = "";
+    if (draft.kind === "sale") {
+      confirmSale(draft.item, draft.quantity, draft.total);
+      message = `Recorded ${draft.quantity} ${draft.item} for ${money(draft.total)}.`;
+    } else if (draft.kind === "credit") {
+      addCredit(draft.customer, draft.amount);
+      message = `Added ${money(draft.amount)} credit for ${draft.customer}.`;
+    } else if (draft.kind === "payment") {
+      if (!recordPayment(draft.customer, draft.amount)) {
+        setError(`I couldn’t find pending credit of ${money(draft.amount)} for ${draft.customer}. Edit the name or amount and try again.`);
+        setState("error");
+        return;
+      }
+      message = `Recorded ${money(draft.amount)} payment from ${draft.customer}.`;
+    }
+    setDraft(null);
+    setResponse(message);
+    setState("success");
+    speak(message);
+  }
+  function stopListening() {
+    recognition.current?.stop();
+  }
+  async function startListening() {
     setTranscript("");
-    setNotice("");
-    const constructor =
-      (
-        window as unknown as {
-          SpeechRecognition?: new () => Recognition;
-          webkitSpeechRecognition?: new () => Recognition;
-        }
-      ).SpeechRecognition ??
-      (window as unknown as { webkitSpeechRecognition?: new () => Recognition })
-        .webkitSpeechRecognition;
-    if (!constructor) {
-      setNotice("Microphone isn’t available here. Choose a sample command or type below.");
+    setInterim("");
+    setResponse("");
+    setError("");
+    setDraft(null);
+    finalText.current = "";
+    failed.current = false;
+    const Ctor = getRecognition();
+    if (!Ctor) {
+      setError("Voice input isn’t supported in this browser. Use Chrome or Edge, or type your command below.");
+      setState("error");
       return;
     }
-    const r = new constructor();
+    if (!window.isSecureContext) {
+      setError("The microphone needs a secure (https) page. Type your command below instead.");
+      setState("error");
+      return;
+    }
+    try {
+      if (navigator.mediaDevices?.getUserMedia) {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
+      }
+    } catch (e) {
+      const name = (e as { name?: string }).name;
+      fail(name === "NotFoundError" ? "audio-capture" : "not-allowed");
+      return;
+    }
+    const r = new Ctor();
     recognition.current = r;
-    r.lang = language === "Hindi" ? "hi-IN" : language === "Telugu" ? "te-IN" : "en-IN";
+    r.lang = speechLang[language] ?? "en-IN";
+    r.continuous = false;
     r.interimResults = true;
+    r.maxAlternatives = 1;
+    r.onstart = () => {
+      setState("listening");
+      clearTimer();
+      timeout.current = setTimeout(() => {
+        r.abort();
+        if (!finalText.current) fail("timeout");
+      }, 12000);
+    };
     r.onresult = (event) => {
-      let text = "";
-      for (let i = 0; i < event.results.length; i++)
-        text += event.results[i]?.[0]?.transcript ?? "";
-      setTranscript(text);
-      setInput(text);
+      let fin = "";
+      let temp = "";
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        const t = res?.[0]?.transcript ?? "";
+        if (res?.isFinal) fin += t;
+        else temp += t;
+      }
+      finalText.current = fin;
+      setInterim(temp);
+      setTranscript((fin + " " + temp).trim());
     };
-    r.onerror = () => {
-      setNotice("Choose a sample command or type below to continue.");
-      setState("ready");
+    r.onerror = (event) => fail(event.error);
+    r.onend = () => {
+      clearTimer();
+      recognition.current = null;
+      setInterim("");
+      if (failed.current) return;
+      const heard = finalText.current.trim();
+      if (heard) process(heard);
+      else fail("no-speech");
     };
-    r.onend = () => setState((current) => (current === "listening" ? "ready" : current));
     try {
       r.start();
     } catch {
-      setNotice("Choose a sample command below to continue.");
-      setState("ready");
+      fail("aborted");
     }
   }
+  const listening = state === "listening";
   return (
     <Shell>
       <div className="voice-top">
@@ -120,7 +226,6 @@ export function Voice() {
           <Sparkles size={16} />
           BoloBiz Assistant
         </span>
-        <span className="demo-badge">DEMO</span>
       </div>
       <div className="voice-experience">
         <div className="language-tabs">
@@ -129,6 +234,7 @@ export function Voice() {
               key={l}
               variant="ghost"
               className={l === language ? "selected" : ""}
+              disabled={listening}
               onClick={() => setLanguage(l)}
             >
               {l === "Hindi" ? "हिन्दी" : l === "Telugu" ? "తెలుగు" : "English"}
@@ -137,18 +243,20 @@ export function Voice() {
         </div>
         <p className="eyebrow">YOUR BUSINESS, IN YOUR WORDS</p>
         <h1>
-          {state === "listening"
+          {listening
             ? "I'm listening..."
             : state === "processing"
               ? "Making sense of it..."
-              : state === "response"
-                ? "Here’s your answer"
-                : "What’s happening today?"}
+              : state === "success"
+                ? "All done!"
+                : state === "error"
+                  ? "Let’s try that again"
+                  : draft
+                    ? "Did I get that right?"
+                    : "What’s happening today?"}
         </h1>
         <p className="page-subtitle">Speak naturally in Hindi, Telugu, or English.</p>
-        <div
-          className={`voice-orbit ${state === "listening" || state === "processing" ? "is-listening" : ""}`}
-        >
+        <div className={`voice-orbit ${listening || state === "processing" ? "is-listening" : ""}`}>
           <div className="orbit-ring ring-one" />
           <div className="orbit-ring ring-two" />
           <div className="waveform">
@@ -158,34 +266,89 @@ export function Voice() {
           </div>
           <Button
             className="main-microphone voice-mic"
-            onClick={startListening}
+            onClick={listening ? stopListening : startListening}
             disabled={state === "processing"}
-            aria-label="Start listening"
+            aria-label={listening ? "Stop listening" : "Start listening"}
+            aria-pressed={listening}
           >
-            {state === "processing" ? <LoaderCircle className="spin" /> : <Mic />}
+            {state === "processing" ? <LoaderCircle className="spin" /> : listening ? <Square /> : <Mic />}
           </Button>
         </div>
-        <div className="voice-state">
-          {state === "listening" ? (
+        <div className="voice-state" role="status">
+          {listening ? (
             <>
               <span className="live-dot" />
-              Listening to you
+              Listening — tap to stop
             </>
           ) : state === "processing" ? (
             "Just a moment…"
+          ) : state === "error" ? (
+            "Tap the microphone to retry"
           ) : (
             "Tap the microphone to start"
           )}
         </div>
-        {notice && (
-          <p className="voice-notice" role="status">
-            {notice}
+        {error && (
+          <p className="voice-notice" role="alert">
+            {error}
           </p>
         )}
         {transcript && (
           <div className="transcript">
-            <span>YOU SAID</span>
-            <p>“{transcript}”</p>
+            <span>{listening ? "HEARING" : "YOU SAID"}</span>
+            <p>
+              “{transcript}”{interim && listening ? "…" : ""}
+            </p>
+          </div>
+        )}
+        {draft && draft.kind !== "profit" && draft.kind !== "unknown" && (
+          <div className="confirmation-card">
+            <div className="confirm-card-title">
+              <span className="stat-icon">
+                <Mic size={18} />
+              </span>
+              <strong>
+                {draft.kind === "sale" ? "New sale" : draft.kind === "credit" ? "New credit" : "Payment received"}
+              </strong>
+              <span>Ready to record</span>
+            </div>
+            <dl>
+              {draft.kind === "sale" ? (
+                <>
+                  <div>
+                    <dt>Item</dt>
+                    <dd>{draft.item}</dd>
+                  </div>
+                  <div>
+                    <dt>Quantity</dt>
+                    <dd>{draft.quantity}</dd>
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <dt>Customer</dt>
+                  <dd>{draft.customer}</dd>
+                </div>
+              )}
+            </dl>
+            <div className="confirmation-total">
+              <span>Amount</span>
+              <strong>{money(draft.kind === "sale" ? draft.total : draft.amount)}</strong>
+            </div>
+            <Button className="full-button" onClick={saveDraft}>
+              <Check size={19} />
+              Confirm & save
+            </Button>
+            <div className="confirm-secondary">
+              <Button variant="outline" onClick={() => setDraft(null)}>
+                <Pencil size={16} />
+                Edit text
+              </Button>
+              <Button variant="ghost" onClick={() => { setDraft(null); setTranscript(""); setInput(""); }}>
+                <X size={17} />
+                Discard
+              </Button>
+            </div>
           </div>
         )}
         {response && (
@@ -205,7 +368,7 @@ export function Voice() {
           className="voice-input"
           onSubmit={(e) => {
             e.preventDefault();
-            if (input.trim()) process(input);
+            process(input);
           }}
         >
           <input
@@ -216,7 +379,7 @@ export function Voice() {
           />
           <Button
             size="icon"
-            disabled={!input.trim() || state === "processing"}
+            disabled={!input.trim() || state === "processing" || listening}
             aria-label="Submit command"
           >
             <ArrowRight />
@@ -226,23 +389,17 @@ export function Voice() {
           <p>TRY SAYING</p>
           {[
             "Aaj 5 biryani orders mile, total 750 rupees.",
-            "Ramesh paid 200 rupees.",
+            "Ramesh ne 200 rupaye udhaar liye.",
             "Aaj kitna profit hua?",
           ].map((c, i) => (
             <Button
               variant="ghost"
               key={c}
-              disabled={state === "processing"}
-              onClick={() => process(c)}
+              disabled={state === "processing" || listening}
+              onClick={() => setInput(c)}
             >
               <span className="example-icon">
-                {i === 0 ? (
-                  <Mic size={17} />
-                ) : i === 1 ? (
-                  <Volume2 size={17} />
-                ) : (
-                  <Sparkles size={17} />
-                )}
+                {i === 0 ? <Mic size={17} /> : i === 1 ? <Volume2 size={17} /> : <Sparkles size={17} />}
               </span>
               <span>“{c}”</span>
               <ArrowUpRightIcon />
