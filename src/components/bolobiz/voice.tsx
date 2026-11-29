@@ -180,6 +180,14 @@ export function Voice() {
       setState("error");
       return;
     }
+    const nav = navigator as Navigator & { brave?: unknown };
+    if (/\bOPR\/|Opera|OPX\//.test(navigator.userAgent) || nav.brave) {
+      setError(
+        "Opera and Brave don’t include a speech service, so voice can’t work here. Open BoloBiz in Chrome or Edge, or type your command below.",
+      );
+      setState("error");
+      return;
+    }
     if (!window.isSecureContext) {
       setError("The microphone needs a secure (https) page. Type your command below instead.");
       setState("error");
