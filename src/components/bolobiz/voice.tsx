@@ -74,18 +74,31 @@ export function Voice() {
   const [draft, setDraft] = useState<ParsedCommand | null>(null);
   const recognition = useRef<Recognition | null>(null);
   const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const finalText = useRef("");
+  const heardText = useRef("");
+  const stopped = useRef(false);
   const failed = useRef(false);
   useEffect(
     () => () => {
       if (timeout.current) clearTimeout(timeout.current);
-      recognition.current?.abort();
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+      const r = recognition.current;
+      if (r) {
+        r.onend = null;
+        r.onresult = null;
+        r.onerror = null;
+        r.onstart = null;
+        r.abort();
+      }
     },
     [],
   );
   function clearTimer() {
     if (timeout.current) clearTimeout(timeout.current);
     timeout.current = null;
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
   }
   function fail(code: string) {
     failed.current = true;
@@ -139,15 +152,27 @@ export function Voice() {
     speak(message);
   }
   function stopListening() {
+    stopped.current = true;
+    if (retryTimer.current) {
+      clearTimer();
+      recognition.current = null;
+      fail("no-speech");
+      return;
+    }
     recognition.current?.stop();
   }
-  async function startListening() {
+  function startListening() {
+    if (recognition.current) return;
+    clearTimer();
+    window.speechSynthesis?.cancel();
     setTranscript("");
     setInterim("");
     setResponse("");
     setError("");
     setDraft(null);
     finalText.current = "";
+    heardText.current = "";
+    stopped.current = false;
     failed.current = false;
     const Ctor = getRecognition();
     if (!Ctor) {
@@ -160,29 +185,27 @@ export function Voice() {
       setState("error");
       return;
     }
-    try {
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((t) => t.stop());
-      }
-    } catch (e) {
-      const name = (e as { name?: string }).name;
-      fail(name === "NotFoundError" ? "audio-capture" : "not-allowed");
-      return;
-    }
+    // Let recognition request permission and own the microphone. Opening and
+    // immediately closing a separate stream can interrupt capture on mobile.
     const r = new Ctor();
     recognition.current = r;
     r.lang = speechLang[language] ?? "en-IN";
-    r.continuous = false;
+    r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
+    let emptyEnds = 0;
+    setState("listening");
+    timeout.current = setTimeout(() => {
+      if (heardText.current.trim()) {
+        stopped.current = true;
+        r.stop();
+      } else {
+        fail("timeout");
+        r.abort();
+      }
+    }, 12000);
     r.onstart = () => {
       setState("listening");
-      clearTimer();
-      timeout.current = setTimeout(() => {
-        r.abort();
-        if (!finalText.current) fail("timeout");
-      }, 12000);
     };
     r.onresult = (event) => {
       let fin = "";
@@ -194,22 +217,51 @@ export function Voice() {
         else temp += t;
       }
       finalText.current = fin;
+      heardText.current = (fin + " " + temp).trim();
       setInterim(temp);
-      setTranscript((fin + " " + temp).trim());
+      setTranscript(heardText.current);
+      if (fin.trim()) {
+        stopped.current = true;
+        r.stop();
+      }
     };
-    r.onerror = (event) => fail(event.error);
+    r.onerror = (event) => {
+      // Some services end an empty session immediately; onend retries those
+      // within the original deadline instead of reporting premature silence.
+      if (event.error === "no-speech" && !stopped.current) return;
+      fail(event.error);
+    };
     r.onend = () => {
+      if (failed.current) {
+        recognition.current = null;
+        setInterim("");
+        return;
+      }
+      const heard = (finalText.current || heardText.current).trim();
+      if (!heard && !stopped.current && emptyEnds < 2) {
+        emptyEnds += 1;
+        retryTimer.current = setTimeout(() => {
+          retryTimer.current = null;
+          if (failed.current || stopped.current) return;
+          try {
+            r.start();
+          } catch {
+            recognition.current = null;
+            fail("aborted");
+          }
+        }, 250);
+        return;
+      }
       clearTimer();
       recognition.current = null;
       setInterim("");
-      if (failed.current) return;
-      const heard = finalText.current.trim();
       if (heard) process(heard);
       else fail("no-speech");
     };
     try {
       r.start();
     } catch {
+      recognition.current = null;
       fail("aborted");
     }
   }
