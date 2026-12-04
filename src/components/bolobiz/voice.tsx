@@ -228,6 +228,7 @@ export function Voice() {
       heardText.current = (fin + " " + temp).trim();
       setInterim(temp);
       setTranscript(heardText.current);
+      setInput(heardText.current);
       if (fin.trim()) {
         stopped.current = true;
         r.stop();
@@ -428,7 +429,19 @@ export function Voice() {
           className="voice-input"
           onSubmit={(e) => {
             e.preventDefault();
-            process(input);
+            const r = recognition.current;
+            if (r) {
+              failed.current = true;
+              r.onend = null;
+              r.onresult = null;
+              r.onerror = null;
+              r.abort();
+              recognition.current = null;
+              clearTimer();
+              setInterim("");
+            }
+            process(input || heardText.current);
+            setTimeout(() => document.querySelector(".confirmation-card, .voice-notice, .assistant-response")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
           }}
         >
           <input
@@ -439,7 +452,7 @@ export function Voice() {
           />
           <Button
             size="icon"
-            disabled={!input.trim() || state === "processing" || listening}
+            disabled={!(input.trim() || (listening && transcript.trim())) || state === "processing"}
             aria-label="Submit command"
           >
             <ArrowRight />
